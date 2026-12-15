@@ -333,6 +333,38 @@ export default function Index({ auth, posts, currentStatus = 'all' }) {
                                     </div>
                                 )}
                             </div>
+
+                            {/* Pagination */}
+                            {posts.links && posts.links.length > 3 && (
+                                <div className="mt-4 flex flex-col gap-3 border-t border-slate-100 pt-4 sm:flex-row sm:items-center sm:justify-between">
+                                    <div className="text-xs text-slate-500">
+                                        แสดง {posts.from || 0} ถึง {posts.to || 0} จากทั้งหมด {posts.total || 0} รายการ
+                                    </div>
+                                    <div className="flex flex-wrap items-center gap-1">
+                                        {posts.links.map((link, idx) => (
+                                            link.url ? (
+                                                <Link
+                                                    key={idx}
+                                                    href={link.url}
+                                                    preserveScroll
+                                                    dangerouslySetInnerHTML={{ __html: link.label }}
+                                                    className={`rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
+                                                        link.active
+                                                            ? 'bg-[#000080] text-white'
+                                                            : 'text-slate-600 hover:bg-slate-100'
+                                                    }`}
+                                                />
+                                            ) : (
+                                                <span
+                                                    key={idx}
+                                                    dangerouslySetInnerHTML={{ __html: link.label }}
+                                                    className="cursor-not-allowed rounded-lg px-3 py-1.5 text-xs font-medium text-slate-300"
+                                                />
+                                            )
+                                        ))}
+                                    </div>
+                                </div>
+                            )}
                             
                         </div>
                     </div>
