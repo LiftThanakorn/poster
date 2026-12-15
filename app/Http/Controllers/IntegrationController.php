@@ -183,6 +183,11 @@ class IntegrationController extends Controller
 
         Cache::forget("integrations.{$channel}.health");
         Cache::forget("integrations.{$channel}.health_check");
+        if ($channel === 'wordpress') {
+            Cache::forget('wordpress.categories');
+        } elseif ($channel === 'wordpress_secondary') {
+            Cache::forget('wordpress_secondary.categories');
+        }
 
         if ($channel === 'google_drive') {
             $checkResult = $this->settings->checkGoogleDriveHealth(true);

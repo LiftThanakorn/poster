@@ -1112,18 +1112,29 @@ class PostController extends Controller
         }
 
         $cacheKey = $channel === 'wordpress_secondary' ? 'wordpress_secondary.categories' : 'wordpress.categories';
+        $cached = Cache::get($cacheKey);
 
-        return Cache::remember($cacheKey, now()->addHour(), function () use ($url): array {
-            try {
-                $response = Http::connectTimeout(2)
-                    ->timeout(5)
-                    ->get($url.'/wp-json/wp/v2/categories', ['per_page' => 100]);
+        if (is_array($cached) && $cached !== []) {
+            return $cached;
+        }
 
-                return $response->successful() ? $response->json() : [];
-            } catch (\Throwable) {
-                return [];
+        try {
+            $response = Http::connectTimeout(3)
+                ->timeout(8)
+                ->get($url.'/wp-json/wp/v2/categories', ['per_page' => 100]);
+
+            $categories = $response->successful() ? $response->json() : [];
+
+            if (is_array($categories) && $categories !== []) {
+                Cache::put($cacheKey, $categories, now()->addHour());
+
+                return $categories;
             }
-        });
+
+            return [];
+        } catch (\Throwable) {
+            return [];
+        }
     }
 
     protected function googleDriveConfig(): array
