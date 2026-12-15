@@ -1,8 +1,17 @@
 import axios from 'axios';
 import { createPortal } from 'react-dom';
-import { resolveStorageUrl } from '@/Utils/media';
 import { generateQrDataUrl } from '@/Utils/qrcode';
 import QrSelectorPopover from '@/Components/QrCode/QrSelectorPopover';
+import EditorElement from '@/Components/ImageEditor/EditorElement';
+import {
+    CANVAS_PRESETS,
+    FONT_FAMILIES,
+    coverCrop,
+    createId,
+    fileToDataUrl,
+    mediaUrl,
+    useCanvasImage,
+} from '@/Components/ImageEditor/editorUtils';
 import {
     BringToFront,
     Copy,
@@ -23,192 +32,8 @@ import {
     Layer,
     Rect,
     Stage,
-    Text,
-    Transformer,
 } from 'react-konva';
 
-const CANVAS_PRESETS = [
-    { label: '1:1', width: 1080, height: 1080 },
-    { label: '4:5', width: 1080, height: 1350 },
-    { label: 'แนวนอน', width: 1200, height: 630 },
-];
-
-const FONT_FAMILIES = ['Sarabun', 'Kanit', 'Prompt', 'Niramit', 'Chakra Petch', 'Tahoma', 'Arial'];
-
-function createId() {
-    return globalThis.crypto?.randomUUID?.() || `element-${Date.now()}-${Math.random()}`;
-}
-function mediaUrl(media) {
-    return resolveStorageUrl(media) || null;
-}
-
-function fileToDataUrl(file) {
-    return new Promise((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(String(reader.result || ''));
-        reader.onerror = reject;
-        reader.readAsDataURL(file);
-    });
-}
-
-function coverCrop(image, width, height) {
-    if (!image?.naturalWidth || !image?.naturalHeight) return null;
-
-    const imageRatio = image.naturalWidth / image.naturalHeight;
-    const targetRatio = width / height;
-
-    if (imageRatio > targetRatio) {
-        const cropWidth = image.naturalHeight * targetRatio;
-        return {
-            x: (image.naturalWidth - cropWidth) / 2,
-            y: 0,
-            width: cropWidth,
-            height: image.naturalHeight,
-        };
-    }
-
-    const cropHeight = image.naturalWidth / targetRatio;
-    return {
-        x: 0,
-        y: (image.naturalHeight - cropHeight) / 2,
-        width: image.naturalWidth,
-        height: cropHeight,
-    };
-}
-
-function useCanvasImage(src) {
-    const [image, setImage] = useState(null);
-
-    useEffect(() => {
-        if (!src) {
-            setImage(null);
-            return undefined;
-        }
-
-        const nextImage = new window.Image();
-        if (/^https?:\/\//i.test(src)) {
-            const sourceUrl = new URL(src, window.location.href);
-            if (sourceUrl.origin !== window.location.origin) {
-                nextImage.crossOrigin = 'anonymous';
-            }
-        }
-        nextImage.onload = () => setImage(nextImage);
-        nextImage.onerror = () => setImage(null);
-        nextImage.src = src;
-
-        return () => {
-            nextImage.onload = null;
-            nextImage.onerror = null;
-        };
-    }, [src]);
-
-    return image;
-}
-
-function EditorElement({ item, selected, onSelect, onChange }) {
-    const shapeRef = useRef(null);
-    const transformerRef = useRef(null);
-    const image = useCanvasImage(item.type === 'image' || item.type === 'qr' ? item.src : null);
-
-    useEffect(() => {
-        if (selected && transformerRef.current && shapeRef.current) {
-            transformerRef.current.nodes([shapeRef.current]);
-            transformerRef.current.getLayer()?.batchDraw();
-        }
-    }, [selected]);
-    const commitTransform = () => {
-        const node = shapeRef.current;
-        if (!node) return;
-
-        const scaleX = node.scaleX();
-        const scaleY = node.scaleY();
-        node.scaleX(1);
-        node.scaleY(1);
-
-        if (item.type === 'text') {
-            onChange({
-                ...item,
-                x: node.x(),
-                y: node.y(),
-                width: Math.max(80, node.width() * scaleX),
-                fontSize: Math.max(10, item.fontSize * scaleY),
-                rotation: node.rotation(),
-            });
-            return;
-        }
-
-        const minDimension = item.type === 'qr' ? 64 : 20;
-        onChange({
-            ...item,
-            x: node.x(),
-            y: node.y(),
-            width: Math.max(minDimension, node.width() * scaleX),
-            height: Math.max(minDimension, node.height() * scaleY),
-            rotation: node.rotation(),
-        });
-    };
-
-    const commonProps = {
-        ref: shapeRef,
-        x: item.x,
-        y: item.y,
-        rotation: item.rotation || 0,
-        opacity: item.opacity ?? 1,
-        draggable: true,
-        onClick: onSelect,
-        onTap: onSelect,
-        onDragEnd: (event) => onChange({
-            ...item,
-            x: event.target.x(),
-            y: event.target.y(),
-        }),
-        onTransformEnd: commitTransform,
-    };
-    return (
-        <>
-            {item.type === 'text' ? (
-                <Text
-                    {...commonProps}
-                    text={item.text}
-                    width={item.width}
-                    fontSize={item.fontSize}
-                    fill={item.fill}
-                    fontFamily={item.fontFamily}
-                    fontStyle={item.fontStyle || 'normal'}
-                    textDecoration={item.textDecoration || ''}
-                    align={item.align || 'left'}
-                    lineHeight={1.2}
-                />
-            ) : (
-                <KonvaImage
-                    {...commonProps}
-                    image={image}
-                    width={item.width}
-                    height={item.height}
-                />
-            )}
-
-            {selected && (
-                <Transformer
-                    ref={transformerRef}
-                    name="editor-transformer"
-                    rotateEnabled
-                    flipEnabled={false}
-                    keepRatio={item.type === 'image' || item.type === 'qr'}
-                    enabledAnchors={
-                        item.type === 'qr'
-                            ? ['top-left', 'top-right', 'bottom-left', 'bottom-right']
-                            : undefined
-                    }
-                    boundBoxFunc={(oldBox, newBox) => {
-                        const minDimension = item.type === 'qr' ? 64 : 20;
-                        return newBox.width < minDimension || newBox.height < minDimension ? oldBox : newBox;
-                    }}
-                />
-            )}
-        </>
-    );
-}
 export default function ImageEditorModal({
     open,
     onClose,

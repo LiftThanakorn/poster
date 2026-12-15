@@ -2,10 +2,10 @@
 
 namespace App\Http\Controllers;
 
+use App\Enums\PublishChannel;
 use App\Services\GoogleDriveService;
 use App\Services\IntegrationSettingsService;
-use App\Services\Publishers\FacebookPublisher;
-use App\Services\Publishers\WordPressPublisher;
+use App\Services\WordPressCategoryService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -18,6 +18,7 @@ class IntegrationController extends Controller
 {
     public function __construct(
         private readonly IntegrationSettingsService $settings,
+        private readonly WordPressCategoryService $wpCategories,
     ) {}
 
     public function index(): Response
@@ -39,7 +40,7 @@ class IntegrationController extends Controller
 
         $wordpressHealth = $wordpressConfigured
             ? Cache::remember('integrations.wordpress.health', now()->addMinutes(5), function (): bool {
-                $connected = (new WordPressPublisher($this->settings, 'wordpress'))->healthCheck();
+                $connected = PublishChannel::WordPress->publisher($this->settings)->healthCheck();
                 $this->settings->markHealth('wordpress', $connected, $connected ? null : 'ไม่สามารถเชื่อมต่อ WordPress (Web 1) ได้');
 
                 return $connected;
@@ -48,7 +49,7 @@ class IntegrationController extends Controller
 
         $wordpressSecondaryHealth = $wordpressSecondaryConfigured
             ? Cache::remember('integrations.wordpress_secondary.health', now()->addMinutes(5), function (): bool {
-                $connected = (new WordPressPublisher($this->settings, 'wordpress_secondary'))->healthCheck();
+                $connected = PublishChannel::WordPressSecondary->publisher($this->settings)->healthCheck();
                 $this->settings->markHealth('wordpress_secondary', $connected, $connected ? null : 'ไม่สามารถเชื่อมต่อ WordPress (Web 2) ได้');
 
                 return $connected;
@@ -57,7 +58,7 @@ class IntegrationController extends Controller
 
         $facebookHealth = $facebookConfigured
             ? Cache::remember('integrations.facebook.health', now()->addMinutes(5), function (): bool {
-                $connected = app(FacebookPublisher::class)->healthCheck();
+                $connected = PublishChannel::Facebook->publisher($this->settings)->healthCheck();
                 $this->settings->markHealth('facebook', $connected, $connected ? null : 'ไม่สามารถเชื่อมต่อ Facebook Page ได้');
 
                 return $connected;
@@ -183,12 +184,8 @@ class IntegrationController extends Controller
 
         Cache::forget("integrations.{$channel}.health");
         Cache::forget("integrations.{$channel}.health_check");
-        if ($channel === 'wordpress') {
-            Cache::forget('wordpress.categories');
-            Cache::forget('wordpress.categories.failed');
-        } elseif ($channel === 'wordpress_secondary') {
-            Cache::forget('wordpress_secondary.categories');
-            Cache::forget('wordpress_secondary.categories.failed');
+        if ($resolvedChannel = PublishChannel::tryFrom($channel)) {
+            $this->wpCategories->forgetCache($resolvedChannel);
         }
 
         if ($channel === 'google_drive') {
@@ -197,16 +194,9 @@ class IntegrationController extends Controller
             $label = 'Google Drive';
             $errorMsg = $checkResult['error'] ?? 'ไม่สามารถเชื่อมต่อ Google Drive ได้';
         } else {
-            $connected = match ($channel) {
-                'wordpress' => (new WordPressPublisher($this->settings, 'wordpress'))->healthCheck(),
-                'wordpress_secondary' => (new WordPressPublisher($this->settings, 'wordpress_secondary'))->healthCheck(),
-                'facebook' => app(FacebookPublisher::class)->healthCheck(),
-            };
-            $label = match ($channel) {
-                'wordpress' => 'WordPress (Web 1)',
-                'wordpress_secondary' => 'WordPress (Web 2)',
-                'facebook' => 'Facebook Page',
-            };
+            $publishChannel = PublishChannel::from($channel);
+            $connected = $publishChannel->publisher($this->settings)->healthCheck();
+            $label = $publishChannel === PublishChannel::Facebook ? 'Facebook Page' : $publishChannel->label();
             $errorMsg = "ไม่สามารถเชื่อมต่อ {$label} ได้";
             $this->settings->markHealth($channel, $connected, $connected ? null : $errorMsg);
         }
@@ -293,9 +283,7 @@ class IntegrationController extends Controller
         Cache::forget('integrations.facebook.health_check');
         Cache::forget('integrations.google_drive.health');
         Cache::forget('integrations.google_drive.health_check');
-        Cache::forget('wordpress.categories');
-        Cache::forget('wordpress.categories.failed');
-        Cache::forget('wordpress_secondary.categories');
-        Cache::forget('wordpress_secondary.categories.failed');
+        $this->wpCategories->forgetCache(PublishChannel::WordPress);
+        $this->wpCategories->forgetCache(PublishChannel::WordPressSecondary);
     }
 }

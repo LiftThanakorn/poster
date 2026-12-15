@@ -2,15 +2,12 @@
 
 namespace App\Jobs;
 
+use App\Enums\PublishChannel;
 use App\Models\PublishTarget;
-use App\Services\IntegrationSettingsService;
-use App\Services\Publishers\FacebookPublisher;
 use App\Services\Publishers\PublisherInterface;
-use App\Services\Publishers\WordPressPublisher;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Support\Facades\Log;
-use InvalidArgumentException;
 use RuntimeException;
 use Throwable;
 
@@ -71,11 +68,6 @@ class DeleteExternalPostJob implements ShouldQueue
 
     private function publisher(): PublisherInterface
     {
-        return match ($this->channel) {
-            'wordpress' => new WordPressPublisher(app(IntegrationSettingsService::class), 'wordpress'),
-            'wordpress_secondary' => new WordPressPublisher(app(IntegrationSettingsService::class), 'wordpress_secondary'),
-            'facebook' => app(FacebookPublisher::class),
-            default => throw new InvalidArgumentException("Unsupported channel: {$this->channel}"),
-        };
+        return PublishChannel::publisherFor($this->channel);
     }
 }

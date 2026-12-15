@@ -5,6 +5,9 @@ import Swal from 'sweetalert2';
 import { FacebookIcon, GoogleDriveIcon, WordPressIcon } from '@/Components/ChannelIcons';
 import { Plus, Trash2, FileText, Link as LinkIcon, ExternalLink, Upload, Paperclip, Sparkles, FolderTree, CheckCircle2, AlertCircle } from 'lucide-react';
 import PostSubmitProgressModal from '@/Components/PostSubmitProgressModal';
+import PostFormActionButtons from '@/Components/PostForm/PostFormActionButtons';
+import PostFormChannelSelector from '@/Components/PostForm/PostFormChannelSelector';
+import PostFormWordPressCategories from '@/Components/PostForm/PostFormWordPressCategories';
 import { resolveStorageUrl } from '@/Utils/media';
 
 const RichTextEditor = lazy(() => import('@/Components/RichTextEditor'));
@@ -446,26 +449,6 @@ export default function PostForm({
         setData('fb_caption', data.fb_caption + (data.fb_caption ? ' ' : '') + urlPlaceholder);
     };
 
-    const addActionButton = (label = '', url = '') => {
-        setData('action_buttons', [
-            ...(data.action_buttons || []),
-            { label, url },
-        ]);
-    };
-
-    const updateActionButton = (index, field, value) => {
-        const updated = [...(data.action_buttons || [])];
-        if (updated[index]) {
-            updated[index] = { ...updated[index], [field]: value };
-            setData('action_buttons', updated);
-        }
-    };
-
-    const removeActionButton = (index) => {
-        const updated = (data.action_buttons || []).filter((_, i) => i !== index);
-        setData('action_buttons', updated);
-    };
-
     const handlePdfFileUpload = (e) => {
         const file = e.target.files[0];
         if (!file) return;
@@ -898,44 +881,16 @@ export default function PostForm({
                         </div>
                     </div>
 
-                    {(isWpSelected || isWpSecondarySelected) && (
-                        <div className="flex flex-col sm:flex-row gap-4 pt-2 border-t border-slate-100">
-                            {isWpSelected && (
-                                <div className="flex-1">
-                                    <label className="block text-sm font-medium text-gray-700">
-                                        หมวดหมู่ข่าว Web 1 (รับสมัครงาน)
-                                    </label>
-                                    <select 
-                                        className="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500 sm:text-sm"
-                                        value={data.wp_category_id || ''}
-                                        onChange={e => setData('wp_category_id', e.target.value)}
-                                    >
-                                        <option value="">-- ไม่ระบุหมวดหมู่ --</option>
-                                        {wpCategories && wpCategories.map(c => (
-                                            <option key={c.id} value={c.id}>{c.name}</option>
-                                        ))}
-                                    </select>
-                                </div>
-                            )}
-                            {isWpSecondarySelected && (
-                                <div className="flex-1">
-                                    <label className="block text-sm font-medium text-gray-700">
-                                        หมวดหมู่ข่าว Web 2 (ข่าวทั่วไป)
-                                    </label>
-                                    <select 
-                                        className="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500 sm:text-sm"
-                                        value={data.wp_secondary_category_id || ''}
-                                        onChange={e => setData('wp_secondary_category_id', e.target.value)}
-                                    >
-                                        <option value="">-- ไม่ระบุหมวดหมู่ --</option>
-                                        {wpSecondaryCategories && wpSecondaryCategories.map(c => (
-                                            <option key={c.id} value={c.id}>{c.name}</option>
-                                        ))}
-                                    </select>
-                                </div>
-                            )}
-                        </div>
-                    )}
+                    <PostFormWordPressCategories
+                        isWpSelected={isWpSelected}
+                        isWpSecondarySelected={isWpSecondarySelected}
+                        wpCategoryId={data.wp_category_id}
+                        wpSecondaryCategoryId={data.wp_secondary_category_id}
+                        wpCategories={wpCategories}
+                        wpSecondaryCategories={wpSecondaryCategories}
+                        onChangeWpCategory={(val) => setData('wp_category_id', val)}
+                        onChangeWpSecondaryCategory={(val) => setData('wp_secondary_category_id', val)}
+                    />
                 </div>
             </div>
 
@@ -971,86 +926,10 @@ export default function PostForm({
 
                             {/* WordPress Action / Application Buttons */}
                             {isAnyWpSelected && (
-                                <div className="mt-6 border-t pt-5">
-                                    <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 mb-3">
-                                        <div>
-                                            <label className="text-sm font-semibold text-slate-900 flex items-center gap-1.5">
-                                                <LinkIcon className="w-4 h-4 text-[#000080]" />
-                                                ปุ่มและลิงก์ใบสมัคร (Action Buttons)
-                                            </label>
-                                            <p className="text-xs text-slate-500 mt-0.5">
-                                                จะแสดงเป็นปุ่มกดท้ายบทความบน WordPress เสมอ สามารถตั้งค่าได้หลายปุ่ม
-                                            </p>
-                                        </div>
-                                        <button
-                                            type="button"
-                                            onClick={() => addActionButton()}
-                                            className="inline-flex items-center gap-1.5 text-xs font-semibold bg-blue-50 text-[#000080] hover:bg-blue-100 border border-blue-200 px-3 py-1.5 rounded-md transition-colors shadow-2xs self-start sm:self-auto"
-                                        >
-                                            <Plus className="w-3.5 h-3.5" />
-                                            เพิ่มปุ่ม
-                                        </button>
-                                    </div>
-
-                                    {(data.action_buttons || []).length > 0 ? (
-                                        <div className="space-y-2.5">
-                                            {(data.action_buttons || []).map((btn, index) => (
-                                                <div key={index} className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 p-2.5 rounded-lg border border-slate-200 bg-slate-50">
-                                                    <div className="sm:w-5/12">
-                                                        <input
-                                                            type="text"
-                                                            placeholder="ชื่อปุ่ม เช่น ดาวน์โหลดใบสมัคร"
-                                                            value={btn.label || ''}
-                                                            onChange={(e) => updateActionButton(index, 'label', e.target.value)}
-                                                            className="block w-full text-xs rounded-md border-gray-300 shadow-2xs focus:border-indigo-500 focus:ring-indigo-500"
-                                                        />
-                                                    </div>
-                                                    <div className="sm:w-6/12">
-                                                        <input
-                                                            type="text"
-                                                            placeholder="URL ปลายทาง (https://... หรือ {pdf_url})"
-                                                            value={btn.url || ''}
-                                                            onChange={(e) => updateActionButton(index, 'url', e.target.value)}
-                                                            className="block w-full text-xs rounded-md border-gray-300 shadow-2xs focus:border-indigo-500 focus:ring-indigo-500"
-                                                        />
-                                                    </div>
-                                                    <div className="sm:w-1/12 flex items-center justify-end">
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => removeActionButton(index)}
-                                                            className="p-1.5 text-slate-400 hover:text-red-600 rounded hover:bg-red-50 transition-colors"
-                                                            title="ลบปุ่มนี้"
-                                                        >
-                                                            <Trash2 className="w-4 h-4" />
-                                                        </button>
-                                                    </div>
-                                                </div>
-                                            ))}
-                                        </div>
-                                    ) : (
-                                        <div className="rounded-lg border border-dashed border-slate-300 bg-slate-50/60 p-4 text-center">
-                                            <p className="text-xs text-slate-500">ยังไม่มีการเพิ่มปุ่มใบสมัคร</p>
-                                            <div className="mt-2 flex flex-wrap items-center justify-center gap-2">
-                                                <button
-                                                    type="button"
-                                                    onClick={() => addActionButton('ดาวน์โหลดใบสมัคร (PDF)', '{pdf_url}')}
-                                                    className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-600 bg-white border border-slate-200 px-2.5 py-1 rounded hover:bg-slate-50 shadow-2xs"
-                                                >
-                                                    <Plus className="w-3 h-3 text-[#000080]" />
-                                                    ปุ่มดาวน์โหลดใบสมัคร
-                                                </button>
-                                                <button
-                                                    type="button"
-                                                    onClick={() => addActionButton('สมัครออนไลน์ (Google Forms)', 'https://')}
-                                                    className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-600 bg-white border border-slate-200 px-2.5 py-1 rounded hover:bg-slate-50 shadow-2xs"
-                                                >
-                                                    <Plus className="w-3 h-3 text-[#000080]" />
-                                                    ปุ่มสมัครออนไลน์
-                                                </button>
-                                            </div>
-                                        </div>
-                                    )}
-                                </div>
+                                <PostFormActionButtons
+                                    buttons={data.action_buttons || []}
+                                    onChange={(nextButtons) => setData('action_buttons', nextButtons)}
+                                />
                             )}
 
                             {/* PDF Announcement & Google Drive Attachment Card */}
@@ -1605,28 +1484,14 @@ export default function PostForm({
             <div className="bg-white shadow-sm sm:rounded-lg p-6 sticky bottom-4 z-20 border border-gray-200">
                 <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-6">
                     <div className="flex-1 w-full flex flex-col sm:flex-row sm:items-center gap-6">
-                        <div>
-                            <label className="block text-sm font-medium text-gray-700 mb-2">ช่องทางเผยแพร่</label>
-                            <div className="flex flex-wrap gap-4 bg-gray-50 px-3 py-2 rounded-md border border-gray-200">
-                                <label className="inline-flex items-center cursor-pointer">
-                                    <input type="checkbox" value="wordpress" checked={isWpSelected} disabled={Boolean(initialData?.is_facebook_replacement)} onChange={handleChannelChange} className="rounded border-gray-300 text-[#000080] shadow-sm focus:ring-[#000080] w-4 h-4" />
-                                    <WordPressIcon className="h-4 w-4 ml-2 mr-1 text-[#21759B]" />
-                                    <span className="text-sm font-medium text-slate-800">WordPress Web 1</span>
-                                </label>
-                                <label className="inline-flex items-center cursor-pointer">
-                                    <input type="checkbox" value="wordpress_secondary" checked={isWpSecondarySelected} disabled={Boolean(initialData?.is_facebook_replacement)} onChange={handleChannelChange} className="rounded border-gray-300 text-[#000080] shadow-sm focus:ring-[#000080] w-4 h-4" />
-                                    <WordPressIcon className="h-4 w-4 ml-2 mr-1 text-[#21759B]" />
-                                    <span className="text-sm font-medium text-slate-800">WordPress Web 2</span>
-                                </label>
-                                <label className="inline-flex items-center cursor-pointer">
-                                    <input type="checkbox" value="facebook" checked={isFbSelected} disabled={Boolean(initialData?.is_facebook_replacement)} onChange={handleChannelChange} className="rounded border-gray-300 text-[#000080] shadow-sm focus:ring-[#000080] w-4 h-4" />
-                                    <FacebookIcon className="h-4 w-4 ml-2 mr-1 text-[#1877F2]" />
-                                    <span className="text-sm font-medium text-slate-800">Facebook</span>
-                                </label>
-                            </div>
-                            {initialData?.is_facebook_replacement && <p className="mt-1 text-xs text-blue-700">โพสต์นี้เผยแพร่เฉพาะ Facebook เพื่อไม่สร้างข่าว WordPress ซ้ำ</p>}
-                            {displayErrors.channels && <p className="text-red-500 text-xs mt-1">{displayErrors.channels}</p>}
-                        </div>
+                        <PostFormChannelSelector
+                            isWpSelected={isWpSelected}
+                            isWpSecondarySelected={isWpSecondarySelected}
+                            isFbSelected={isFbSelected}
+                            isFacebookReplacement={initialData?.is_facebook_replacement}
+                            onChange={handleChannelChange}
+                            error={displayErrors.channels}
+                        />
 
                         {data.publish_action === 'schedule' && (
                             <div className="flex-1 bg-blue-50 px-4 py-3 rounded-md border border-blue-100 shadow-inner">

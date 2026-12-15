@@ -2,8 +2,10 @@
 
 use App\Http\Controllers\AnnouncementController;
 use App\Http\Controllers\DashboardController;
+use App\Http\Controllers\FacebookReplacementController;
 use App\Http\Controllers\IntegrationController;
 use App\Http\Controllers\MediaController;
+use App\Http\Controllers\PostAutosaveController;
 use App\Http\Controllers\PostController;
 use App\Http\Controllers\ProfileController;
 use App\Http\Controllers\QrCodeController;
@@ -67,11 +69,11 @@ Route::middleware(['auth', 'verified'])->group(function () {
     Route::get('/posts/{post}/status', [PostController::class, 'status'])->name('posts.status');
     Route::get('/posts/{post}/timeline', [PostController::class, 'timeline'])->name('posts.timeline');
     Route::post('/posts/{post}/retry/{channel}', [PostController::class, 'retry'])->name('posts.retry');
-    Route::post('/posts/autosave', [PostController::class, 'autosave'])->name('posts.autosave');
-    Route::put('/posts/{post}/autosave', [PostController::class, 'updateAutosave'])->name('posts.autosave.update');
+    Route::post('/posts/autosave', [PostAutosaveController::class, 'store'])->name('posts.autosave');
+    Route::put('/posts/{post}/autosave', [PostAutosaveController::class, 'update'])->name('posts.autosave.update');
     Route::post('/posts/{post}/duplicate', [PostController::class, 'duplicate'])->name('posts.duplicate');
-    Route::post('/posts/{post}/facebook-replacement', [PostController::class, 'facebookReplacement'])->name('posts.facebook-replacement');
-    Route::post('/posts/{post}/facebook-replacement/delete-original', [PostController::class, 'deleteReplacedFacebook'])->name('posts.facebook-replacement.delete-original');
+    Route::post('/posts/{post}/facebook-replacement', [FacebookReplacementController::class, 'store'])->name('posts.facebook-replacement');
+    Route::post('/posts/{post}/facebook-replacement/delete-original', [FacebookReplacementController::class, 'deleteOriginal'])->name('posts.facebook-replacement.delete-original');
     Route::resource('posts', PostController::class);
 
     // Integrations

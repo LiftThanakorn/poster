@@ -1,6 +1,7 @@
 import PublishProgress from '@/Components/PublishProgress';
 import PublishTimeline from '@/Components/PublishTimeline';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
+import { getChannelLabel } from '@/Utils/channels';
 import { Head, Link, router } from '@inertiajs/react';
 import axios from 'axios';
 import {
@@ -91,7 +92,7 @@ export default function Show({ post, replacementOriginal = null }) {
         const result = await Swal.fire({
             icon: 'question',
             title: 'ลองเผยแพร่อีกครั้ง?',
-            text: `ระบบจะลองเฉพาะช่องทาง ${channel === 'facebook' ? 'Facebook' : (channel === 'wordpress_secondary' ? 'WordPress Web 2' : 'WordPress Web 1')} โดยไม่สร้างโพสต์ช่องทางอื่นซ้ำ`,
+            text: `ระบบจะลองเฉพาะช่องทาง ${getChannelLabel(channel)} โดยไม่สร้างโพสต์ช่องทางอื่นซ้ำ`,
             showCancelButton: true,
             confirmButtonText: 'ลองใหม่',
             cancelButtonText: 'ยกเลิก',

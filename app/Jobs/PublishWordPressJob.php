@@ -2,6 +2,7 @@
 
 namespace App\Jobs;
 
+use App\Enums\PublishChannel;
 use App\Models\Post;
 use App\Models\PublishEvent;
 use App\Models\PublishTarget;
@@ -50,7 +51,7 @@ class PublishWordPressJob implements ShouldQueue
         $post = Post::query()->find($this->postId);
         $target = PublishTarget::query()->find($this->targetId);
 
-        if (! $post || ! $target || ! in_array($target->channel, ['wordpress', 'wordpress_secondary'], true)) {
+        if (! $post || ! $target || ! in_array($target->channel, PublishChannel::wordPressValues(), true)) {
             return;
         }
 
@@ -100,9 +101,7 @@ class PublishWordPressJob implements ShouldQueue
             'channel' => $target->channel,
             'level' => 'error',
             'event_type' => 'job_failed',
-            'message' => $target->channel === 'wordpress_secondary'
-                ? 'งานเผยแพร่ WordPress (Web 2) ล้มเหลวและหยุดการลองอัตโนมัติ'
-                : 'งานเผยแพร่ WordPress (Web 1) ล้มเหลวและหยุดการลองอัตโนมัติ',
+            'message' => 'งานเผยแพร่ '.(PublishChannel::tryFrom($target->channel)?->label() ?? 'WordPress').' ล้มเหลวและหยุดการลองอัตโนมัติ',
         ]);
 
         app(PublishingService::class)->updatePostStatus($target->post);

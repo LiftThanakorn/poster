@@ -2,6 +2,7 @@ import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
 import { Head, Link, router } from '@inertiajs/react';
 import { FacebookIcon, WordPressIcon } from '@/Components/ChannelIcons';
 import Dropdown from '@/Components/Dropdown';
+import { getChannelShortLabel } from '@/Utils/channels';
 import { Eye, Edit2, Trash2, MoreVertical } from 'lucide-react';
 import { useEffect } from 'react';
 import Swal from 'sweetalert2';
@@ -166,11 +167,7 @@ export default function Index({ auth, posts, currentStatus = 'all' }) {
                                                                     <WordPressIcon className="h-3 w-3 shrink-0 text-[#21759B]" />
                                                                 )}
                                                                 <span className="truncate">
-                                                                    {t.channel === 'facebook'
-                                                                        ? 'Facebook'
-                                                                        : (t.channel === 'wordpress_secondary'
-                                                                            ? 'WP Web 2'
-                                                                            : 'WP Web 1')}
+                                                                    {getChannelShortLabel(t.channel)}
                                                                 </span>
                                                                 <span className="text-[10px] opacity-75">({t.status})</span>
                                                             </span>
@@ -285,11 +282,7 @@ export default function Index({ auth, posts, currentStatus = 'all' }) {
                                                             <WordPressIcon className="h-3 w-3 shrink-0 text-[#21759B]" />
                                                         )}
                                                         <span>
-                                                            {t.channel === 'facebook'
-                                                                ? 'Facebook'
-                                                                : (t.channel === 'wordpress_secondary'
-                                                                    ? 'WP Web 2'
-                                                                    : 'WP Web 1')}
+                                                            {getChannelShortLabel(t.channel)}
                                                         </span>
                                                         <span className="text-[10px] opacity-75">({t.status})</span>
                                                     </span>

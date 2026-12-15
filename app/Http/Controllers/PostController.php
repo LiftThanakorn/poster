@@ -2,8 +2,8 @@
 
 namespace App\Http\Controllers;
 
+use App\Enums\PublishChannel;
 use App\Jobs\DeleteExternalPostJob;
-use App\Jobs\DeleteReplacedFacebookPostJob;
 use App\Jobs\PublishFacebookJob;
 use App\Jobs\PublishPostJob;
 use App\Jobs\PublishWordPressJob;
@@ -16,12 +16,11 @@ use App\Models\Template;
 use App\Services\GoogleDriveFilenameBuilder;
 use App\Services\IntegrationSettingsService;
 use App\Services\QueueTriggerService;
+use App\Services\WordPressCategoryService;
+use App\Support\FacebookMediaGuard;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
-use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
@@ -54,7 +53,7 @@ class PostController extends Controller
         ]);
     }
 
-    public function create(Request $request)
+    public function create(Request $request, WordPressCategoryService $categoryService)
     {
         $initialPdfMediaId = $request->query('pdf_media_id') ? (int) $request->query('pdf_media_id') : null;
         $settingsService = app(IntegrationSettingsService::class);
@@ -73,8 +72,8 @@ class PostController extends Controller
             'mediaList' => $this->postFormMediaList($initialPdfMediaId),
             'folders' => MediaFolder::query()->orderBy('name')->get(['id', 'name', 'color']),
             'categories' => PostMedia::query()->whereNotNull('category')->where('category', '!=', '')->distinct()->pluck('category')->all(),
-            'wpCategories' => $this->wordpressCategories('wordpress'),
-            'wpSecondaryCategories' => $this->wordpressCategories('wordpress_secondary'),
+            'wpCategories' => $categoryService->getCategories(PublishChannel::WordPress),
+            'wpSecondaryCategories' => $categoryService->getCategories(PublishChannel::WordPressSecondary),
             'googleDriveConfig' => $this->googleDriveConfig(),
             'wordpressConfig' => [
                 'url' => rtrim($wordpress['url'] ?? '', '/'),
@@ -90,7 +89,7 @@ class PostController extends Controller
 
     public function store(Request $request)
     {
-        $this->rejectPdfForFacebook($request);
+        FacebookMediaGuard::rejectPdf($request);
 
         if (is_string($request->input('action_buttons'))) {
             $decoded = json_decode($request->input('action_buttons'), true);
@@ -132,7 +131,7 @@ class PostController extends Controller
             'drive_position_title' => 'nullable|string|max:255',
             'drive_custom_filename' => 'nullable|string|max:255',
             'channels' => 'required|array|min:1',
-            'channels.*' => 'in:wordpress,facebook,wordpress_secondary',
+            'channels.*' => PublishChannel::validationRule(),
             'publish_action' => 'required|in:draft,publish,schedule',
             'scheduled_at' => 'nullable|required_if:publish_action,schedule|date|after:now',
             'featured_image_id' => 'nullable|integer',
@@ -363,7 +362,8 @@ class PostController extends Controller
 
     public function retry(Post $post, string $channel): JsonResponse
     {
-        abort_unless(in_array($channel, ['wordpress', 'wordpress_secondary', 'facebook'], true), 404);
+        $resolvedChannel = PublishChannel::tryFrom($channel);
+        abort_unless($resolvedChannel !== null, 404);
 
         $target = $post->targets()
             ->where('channel', $channel)
@@ -383,7 +383,7 @@ class PostController extends Controller
         ]);
         $post->update(['status' => 'publishing']);
 
-        $job = $channel === 'wordpress'
+        $job = $resolvedChannel->isWordPress()
             ? new PublishWordPressJob($post->id, $target->id)
             : new PublishFacebookJob($post->id, $target->id);
 
@@ -398,165 +398,6 @@ class PostController extends Controller
                 'channel' => $target->channel,
                 'status' => $target->fresh()->status,
             ],
-        ]);
-    }
-
-    public function autosave(Request $request): JsonResponse
-    {
-        $validated = $request->validate([
-            'title' => 'nullable|string|max:255',
-            'post_type' => 'nullable|string|in:recruitment,general',
-            'wp_content' => 'nullable|string',
-            'fb_caption' => 'nullable|string',
-            'fb_comment' => 'nullable|string',
-            'fb_comment_2' => 'nullable|string',
-            'action_buttons' => 'nullable|array',
-            'action_buttons.*.label' => 'nullable|string|max:255',
-            'action_buttons.*.url' => 'nullable|string|max:2048',
-            'pdf_media_id' => 'nullable|integer|exists:post_media,id',
-            'drive_sync_enabled' => 'nullable|boolean',
-            'drive_employee_category' => 'nullable|string|max:100',
-            'drive_announcement_stage' => 'nullable|string|max:100',
-            'drive_document_date' => 'nullable|date',
-            'drive_position_title' => 'nullable|string|max:255',
-            'channels' => 'nullable|array',
-            'channels.*' => 'in:wordpress,facebook,wordpress_secondary',
-            'wp_category_id' => 'nullable|integer',
-            'wp_secondary_category_id' => 'nullable|integer',
-            'featured_image_id' => 'nullable|integer|exists:post_media,id',
-            'image_editor_data' => 'nullable|array',
-        ]);
-
-        $title = trim((string) ($validated['title'] ?? '')) ?: 'ร่างข่าวที่ยังไม่มีชื่อ';
-
-        $actionButtons = collect($request->input('action_buttons', []))
-            ->filter(fn ($btn) => is_array($btn) && (trim((string) ($btn['label'] ?? '')) !== '' || trim((string) ($btn['url'] ?? '')) !== ''))
-            ->map(fn ($btn) => [
-                'label' => trim((string) ($btn['label'] ?? '')),
-                'url' => trim((string) ($btn['url'] ?? '')),
-            ])
-            ->values()
-            ->all();
-
-        $post = Post::query()->create([
-            'title' => $title,
-            'post_type' => $validated['post_type'] ?? 'recruitment',
-            'slug' => Str::slug($title).'-'.Str::lower(Str::random(8)),
-            'wp_content' => $validated['wp_content'] ?? null,
-            'fb_caption' => $validated['fb_caption'] ?? null,
-            'fb_comment' => $validated['fb_comment'] ?? null,
-            'fb_comment_2' => $validated['fb_comment_2'] ?? null,
-            'action_buttons' => ! empty($actionButtons) ? $actionButtons : null,
-            'pdf_media_id' => $validated['pdf_media_id'] ?? null,
-            'drive_sync_enabled' => $request->boolean('drive_sync_enabled', false),
-            'drive_employee_category' => $validated['drive_employee_category'] ?? null,
-            'drive_announcement_stage' => $validated['drive_announcement_stage'] ?? null,
-            'drive_document_date' => $validated['drive_document_date'] ?? null,
-            'drive_position_title' => $validated['drive_position_title'] ?? null,
-            'status' => 'draft',
-            'author_id' => $request->user()->id,
-            'wp_category_id' => $validated['wp_category_id'] ?? null,
-            'wp_secondary_category_id' => $validated['wp_secondary_category_id'] ?? null,
-            'featured_image_id' => $validated['featured_image_id'] ?? null,
-            'image_editor_data' => $validated['image_editor_data'] ?? null,
-        ]);
-
-        foreach ($validated['channels'] ?? [] as $channel) {
-            $post->targets()->create([
-                'channel' => $channel,
-                'status' => 'pending',
-            ]);
-        }
-
-        return response()->json([
-            'success' => true,
-            'post_id' => $post->id,
-            'saved_at' => now()->toIso8601String(),
-        ]);
-    }
-
-    public function updateAutosave(Request $request, Post $post): JsonResponse
-    {
-        abort_if($post->author_id !== $request->user()->id, 403);
-
-        if ($post->status !== 'draft') {
-            return response()->json([
-                'success' => false,
-                'message' => 'Autosave ใช้ได้เฉพาะโพสต์ฉบับร่าง',
-            ], 422);
-        }
-
-        $validated = $request->validate([
-            'title' => 'nullable|string|max:255',
-            'post_type' => 'nullable|string|in:recruitment,general',
-            'wp_content' => 'nullable|string',
-            'fb_caption' => 'nullable|string',
-            'fb_comment' => 'nullable|string',
-            'fb_comment_2' => 'nullable|string',
-            'action_buttons' => 'nullable|array',
-            'action_buttons.*.label' => 'nullable|string|max:255',
-            'action_buttons.*.url' => 'nullable|string|max:2048',
-            'pdf_media_id' => 'nullable|integer|exists:post_media,id',
-            'drive_sync_enabled' => 'nullable|boolean',
-            'drive_employee_category' => 'nullable|string|max:100',
-            'drive_announcement_stage' => 'nullable|string|max:100',
-            'drive_document_date' => 'nullable|date',
-            'drive_position_title' => 'nullable|string|max:255',
-            'channels' => 'nullable|array',
-            'channels.*' => 'in:wordpress,facebook,wordpress_secondary',
-            'wp_category_id' => 'nullable|integer',
-            'wp_secondary_category_id' => 'nullable|integer',
-            'featured_image_id' => 'nullable|integer|exists:post_media,id',
-            'image_editor_data' => 'nullable|array',
-        ]);
-
-        if ($post->replacement_of_post_id && isset($validated['channels']) && $validated['channels'] !== ['facebook']) {
-            return response()->json(['success' => false, 'message' => 'โพสต์ทดแทนต้องใช้ Facebook เท่านั้น'], 422);
-        }
-
-        $updates = collect($validated)->except('channels')->all();
-        if (array_key_exists('title', $updates)) {
-            $updates['title'] = trim((string) $updates['title']) ?: $post->title;
-        }
-
-        if (array_key_exists('action_buttons', $updates)) {
-            $updates['action_buttons'] = collect($updates['action_buttons'] ?? [])
-                ->filter(fn ($btn) => is_array($btn) && (trim((string) ($btn['label'] ?? '')) !== '' || trim((string) ($btn['url'] ?? '')) !== ''))
-                ->map(fn ($btn) => [
-                    'label' => trim((string) ($btn['label'] ?? '')),
-                    'url' => trim((string) ($btn['url'] ?? '')),
-                ])
-                ->values()
-                ->all();
-            if (empty($updates['action_buttons'])) {
-                $updates['action_buttons'] = null;
-            }
-        }
-
-        $post->fill($updates);
-        $post->status = 'draft';
-        $post->save();
-
-        if (array_key_exists('channels', $validated)) {
-            $channels = $validated['channels'] ?? [];
-            $post->targets()->whereNotIn('channel', $channels)->update(['status' => 'detached']);
-
-            foreach ($channels as $channel) {
-                $target = $post->targets()->firstOrNew(['channel' => $channel]);
-                if (! $target->exists || $target->status === 'detached') {
-                    $target->status = 'pending';
-                    $target->external_id = null;
-                    $target->external_url = null;
-                    $target->error_message = null;
-                }
-                $target->save();
-            }
-        }
-
-        return response()->json([
-            'success' => true,
-            'post_id' => $post->id,
-            'saved_at' => now()->toIso8601String(),
         ]);
     }
 
@@ -601,178 +442,7 @@ class PostController extends Controller
         return redirect()->route('posts.edit', $copy)->with('success', 'สร้างสำเนาโพสต์เป็นฉบับร่างแล้ว');
     }
 
-    public function facebookReplacement(Request $request, Post $post): JsonResponse
-    {
-        abort_unless($post->author_id === $request->user()->id, 403);
-
-        $originalTarget = $post->targets()
-            ->where('channel', 'facebook')
-            ->where('status', 'published')
-            ->whereNotNull('external_id')
-            ->firstOrFail();
-
-        if (is_string($request->input('image_editor_data'))) {
-            $decoded = json_decode($request->input('image_editor_data'), true);
-            if (is_array($decoded)) {
-                $request->merge(['image_editor_data' => $decoded]);
-            }
-        }
-
-        if (is_string($request->input('action_buttons'))) {
-            $decoded = json_decode($request->input('action_buttons'), true);
-            if (is_array($decoded)) {
-                $request->merge(['action_buttons' => $decoded]);
-            }
-        }
-
-        $request->merge(['channels' => ['facebook']]);
-        $this->rejectPdfForFacebook($request);
-
-        $validated = $request->validate([
-            'title' => 'required|string|max:255',
-            'wp_content' => 'nullable|string',
-            'fb_caption' => 'nullable|string',
-            'fb_comment' => 'nullable|string',
-            'fb_comment_2' => 'nullable|string',
-            'action_buttons' => 'nullable|array',
-            'action_buttons.*.label' => 'nullable|string|max:255',
-            'action_buttons.*.url' => 'nullable|string|max:2048',
-            'pdf_media_id' => 'nullable|integer|exists:post_media,id',
-            'pdf_file' => 'nullable|file|mimes:pdf|max:20480',
-            'drive_sync_enabled' => 'nullable|boolean',
-            'drive_employee_category' => 'nullable|string|max:100',
-            'drive_announcement_stage' => 'nullable|string|max:100',
-            'drive_document_date' => 'nullable|date',
-            'drive_position_title' => 'nullable|string|max:255',
-            'drive_custom_filename' => 'nullable|string|max:255',
-            'featured_image_id' => 'nullable|integer|exists:post_media,id',
-            'image_editor_data' => 'nullable|array',
-            'image_editor_data.canvasWidth' => 'nullable|integer|min:320|max:4096',
-            'image_editor_data.canvasHeight' => 'nullable|integer|min:320|max:4096',
-            'image_editor_data.backgroundColor' => 'nullable|string|max:32',
-            'image_editor_data.backgroundImage' => 'nullable|array',
-            'image_editor_data.backgroundImage.src' => 'nullable|string|max:4096',
-            'image_editor_data.backgroundImage.mediaId' => 'nullable|integer|exists:post_media,id',
-            'image_editor_data.elements' => 'nullable|array|max:100',
-            'wp_category_id' => 'nullable|integer',
-            'file' => 'nullable|file|mimes:jpg,jpeg,png,webp|max:10240',
-        ]);
-
-        $copy = DB::transaction(function () use ($request, $post, $validated): Post {
-            $featuredImageId = $validated['featured_image_id'] ?? null;
-            $pdfMediaId = $validated['pdf_media_id'] ?? $post->pdf_media_id;
-            $newMedia = [];
-
-            if ($request->hasFile('file')) {
-                $file = $request->file('file');
-                $newMedia[] = PostMedia::create([
-                    'file_path' => $file->store('media', 'public'),
-                    'original_name' => $file->getClientOriginalName(),
-                    'mime_type' => $file->getMimeType(),
-                    'file_size' => $file->getSize(),
-                    'is_featured' => true,
-                ]);
-                $featuredImageId = $newMedia[array_key_last($newMedia)]->id;
-            }
-
-            if ($request->hasFile('pdf_file')) {
-                $file = $request->file('pdf_file');
-                $newMedia[] = PostMedia::create([
-                    'file_path' => $file->store('media', 'public'),
-                    'original_name' => $file->getClientOriginalName(),
-                    'mime_type' => $file->getMimeType(),
-                    'file_size' => $file->getSize(),
-                    'category' => 'เอกสารแนบ',
-                    'is_featured' => false,
-                ]);
-                $pdfMediaId = $newMedia[array_key_last($newMedia)]->id;
-            }
-
-            $actionButtons = collect($validated['action_buttons'] ?? [])
-                ->filter(fn ($button) => trim((string) ($button['label'] ?? '')) !== '' || trim((string) ($button['url'] ?? '')) !== '')
-                ->map(fn ($button) => [
-                    'label' => trim((string) ($button['label'] ?? '')),
-                    'url' => trim((string) ($button['url'] ?? '')),
-                ])->values()->all();
-
-            $copy = Post::query()->create([
-                'replacement_of_post_id' => $post->id,
-                'title' => $validated['title'],
-                'slug' => Str::slug($validated['title']).'-replacement-'.Str::lower(Str::random(8)),
-                'wp_content' => $validated['wp_content'] ?? $post->wp_content,
-                'fb_caption' => $validated['fb_caption'] ?? null,
-                'fb_comment' => $validated['fb_comment'] ?? null,
-                'fb_comment_2' => $validated['fb_comment_2'] ?? null,
-                'action_buttons' => $actionButtons ?: null,
-                'pdf_media_id' => $pdfMediaId,
-                'drive_sync_enabled' => $request->has('drive_sync_enabled') ? $request->boolean('drive_sync_enabled') : $post->drive_sync_enabled,
-                'drive_employee_category' => $validated['drive_employee_category'] ?? $post->drive_employee_category,
-                'drive_announcement_stage' => $validated['drive_announcement_stage'] ?? $post->drive_announcement_stage,
-                'drive_document_date' => $validated['drive_document_date'] ?? $post->drive_document_date,
-                'drive_position_title' => $validated['drive_position_title'] ?? $post->drive_position_title,
-                'wp_category_id' => $validated['wp_category_id'] ?? $post->wp_category_id,
-                'featured_image_id' => $featuredImageId,
-                'image_editor_data' => $validated['image_editor_data'] ?? null,
-                'status' => 'draft',
-                'author_id' => $request->user()->id,
-                'published_at' => null,
-                'scheduled_at' => null,
-            ]);
-
-            foreach ($newMedia as $media) {
-                $media->update(['post_id' => $copy->id]);
-            }
-
-            $copy->targets()->create(['channel' => 'facebook', 'status' => 'pending']);
-
-            return $copy;
-        });
-
-        return response()->json([
-            'success' => true,
-            'message' => 'สร้างฉบับร่าง Facebook ใหม่แล้ว โพสต์เดิมยังอยู่',
-            'post_id' => $copy->id,
-            'redirect_url' => route('posts.edit', $copy),
-        ]);
-    }
-
-    public function deleteReplacedFacebook(Request $request, Post $post): JsonResponse
-    {
-        abort_unless($post->author_id === $request->user()->id, 403);
-        abort_unless($post->replacement_of_post_id, 404);
-
-        $newTarget = $post->targets()
-            ->where('channel', 'facebook')
-            ->where('status', 'published')
-            ->whereNotNull('external_id')
-            ->firstOrFail();
-
-        $original = Post::query()->findOrFail($post->replacement_of_post_id);
-        abort_unless($original->author_id === $request->user()->id, 403);
-
-        $target = DB::transaction(function () use ($original): PublishTarget {
-            $target = $original->targets()
-                ->where('channel', 'facebook')
-                ->lockForUpdate()
-                ->firstOrFail();
-
-            abort_unless($target->status === 'published' && $target->external_id, 422);
-
-            $target->update(['status' => 'deleting', 'error_message' => null]);
-
-            return $target;
-        });
-
-        DeleteReplacedFacebookPostJob::dispatch($target->id, $target->external_id)->onConnection('database');
-        QueueTriggerService::trigger();
-
-        return response()->json([
-            'success' => true,
-            'message' => 'ส่งคำขอลบโพสต์เก่าเข้าคิวแล้ว โพสต์ใหม่ไม่ถูกกระทบ',
-        ]);
-    }
-
-    public function edit(Post $post)
+    public function edit(Post $post, WordPressCategoryService $categoryService)
     {
         $post->load([
             'targets' => fn ($query) => $query->where('status', '!=', 'detached'),
@@ -798,8 +468,8 @@ class PostController extends Controller
             'mediaList' => $this->postFormMediaList($post->featured_image_id, $post->pdf_media_id),
             'folders' => MediaFolder::query()->orderBy('name')->get(['id', 'name', 'color']),
             'categories' => PostMedia::query()->whereNotNull('category')->where('category', '!=', '')->distinct()->pluck('category')->all(),
-            'wpCategories' => $this->wordpressCategories('wordpress'),
-            'wpSecondaryCategories' => $this->wordpressCategories('wordpress_secondary'),
+            'wpCategories' => $categoryService->getCategories(PublishChannel::WordPress),
+            'wpSecondaryCategories' => $categoryService->getCategories(PublishChannel::WordPressSecondary),
             'googleDriveConfig' => $this->googleDriveConfig(),
             'wordpressConfig' => [
                 'url' => rtrim($wordpress['url'] ?? '', '/'),
@@ -816,7 +486,7 @@ class PostController extends Controller
 
     public function update(Request $request, Post $post)
     {
-        $this->rejectPdfForFacebook($request);
+        FacebookMediaGuard::rejectPdf($request);
 
         if (is_string($request->input('action_buttons'))) {
             $decoded = json_decode($request->input('action_buttons'), true);
@@ -858,7 +528,7 @@ class PostController extends Controller
             'drive_position_title' => 'nullable|string|max:255',
             'drive_custom_filename' => 'nullable|string|max:255',
             'channels' => 'required|array|min:1',
-            'channels.*' => 'in:wordpress,facebook,wordpress_secondary',
+            'channels.*' => PublishChannel::validationRule(),
             'publish_action' => 'required|in:draft,publish,schedule',
             'scheduled_at' => 'nullable|required_if:publish_action,schedule|date|after:now',
             'featured_image_id' => 'nullable|integer',
@@ -1072,81 +742,6 @@ class PostController extends Controller
         return $media->unique('id')->values();
     }
 
-    private function rejectPdfForFacebook(Request $request): void
-    {
-        $channels = (array) $request->input('channels', []);
-
-        if (! in_array('facebook', $channels, true)) {
-            return;
-        }
-
-        $file = $request->file('file');
-        if ($file && $file->getMimeType() === 'application/pdf') {
-            throw ValidationException::withMessages([
-                'file' => 'Facebook ไม่รองรับไฟล์ PDF เป็นรูปประกอบ กรุณาเลือกไฟล์รูปภาพ JPG, PNG หรือ WEBP',
-            ]);
-        }
-
-        $featuredImageId = $request->input('featured_image_id');
-        if ($featuredImageId) {
-            $media = PostMedia::query()->find($featuredImageId);
-
-            if ($media?->mime_type === 'application/pdf') {
-                throw ValidationException::withMessages([
-                    'featured_image_id' => 'ไม่สามารถใช้ไฟล์ PDF เป็นรูปประกอบสำหรับ Facebook ได้',
-                ]);
-            }
-        }
-    }
-
-    protected function wordpressCategories(string $channel = 'wordpress'): array
-    {
-        $settingsService = app(IntegrationSettingsService::class);
-        $wordpress = $channel === 'wordpress_secondary'
-            ? $settingsService->wordpressSecondary()
-            : $settingsService->wordpress();
-        $url = rtrim($wordpress['url'], '/');
-
-        if ($url === '' || $wordpress['username'] === '') {
-            return [];
-        }
-
-        $cacheKey = $channel === 'wordpress_secondary' ? 'wordpress_secondary.categories' : 'wordpress.categories';
-        $failedCacheKey = "{$cacheKey}.failed";
-        $cached = Cache::get($cacheKey);
-
-        if (is_array($cached) && $cached !== []) {
-            return $cached;
-        }
-
-        if (Cache::has($failedCacheKey)) {
-            return [];
-        }
-
-        try {
-            $response = Http::connectTimeout(3)
-                ->timeout(8)
-                ->get($url.'/wp-json/wp/v2/categories', ['per_page' => 100]);
-
-            $categories = $response->successful() ? $response->json() : [];
-
-            if (is_array($categories) && $categories !== []) {
-                Cache::forget($failedCacheKey);
-                Cache::put($cacheKey, $categories, now()->addHour());
-
-                return $categories;
-            }
-
-            Cache::put($failedCacheKey, true, now()->addSeconds(60));
-
-            return [];
-        } catch (\Throwable) {
-            Cache::put($failedCacheKey, true, now()->addSeconds(60));
-
-            return [];
-        }
-    }
-
     protected function googleDriveConfig(): array
     {
         $drive = app(IntegrationSettingsService::class)->googleDrive();
@@ -1185,11 +780,7 @@ class PostController extends Controller
         $message = 'ลบโพสต์สำเร็จ';
         if ($remoteTargets->isNotEmpty()) {
             $channels = $remoteTargets
-                ->map(fn ($target) => match ($target->channel) {
-                    'wordpress' => 'WordPress (Web 1)',
-                    'wordpress_secondary' => 'WordPress (Web 2)',
-                    default => 'Facebook',
-                })
+                ->map(fn ($target) => PublishChannel::tryFrom($target->channel)?->label() ?? $target->channel)
                 ->implode(' และ ');
             $message .= " — กำลังลบบน {$channels} เบื้องหลัง";
         }
