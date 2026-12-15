@@ -137,19 +137,22 @@ class PublishingService
                     'error_message' => null,
                 ]);
 
+                $freshTarget = $target->fresh();
+                $freshExternalUrl = $freshTarget?->external_url;
+
                 $attempt->update([
                     'status' => 'published',
                     'finished_at' => now(),
                     'duration_ms' => (int) round((microtime(true) - $startedMs) * 1000),
                     'retryable' => false,
                     'metadata' => [
-                        'external_id' => $target->fresh()->external_id,
+                        'external_id' => $freshTarget?->external_id,
                     ],
                 ]);
 
                 $this->event(
                     $post,
-                    $target->fresh(),
+                    $freshTarget ?? $target,
                     $correlationId,
                     'info',
                     'publish_succeeded',
@@ -158,11 +161,20 @@ class PublishingService
                         : ($target->channel === 'wordpress_secondary'
                             ? 'เผยแพร่ข่าวไปยัง WordPress (Web 2) สำเร็จ'
                             : 'เผยแพร่โพสต์ไปยัง Facebook สำเร็จ'),
-                    ['external_url' => $target->fresh()->external_url],
+                    ['external_url' => $freshExternalUrl],
                 );
 
-                if (in_array($target->channel, ['wordpress', 'wordpress_secondary'], true) && ! empty($target->fresh()->external_url)) {
-                    $freshExternalUrl = $target->fresh()->external_url;
+                $shouldResolveWpPlaceholder = $freshExternalUrl !== null
+                    && $freshExternalUrl !== ''
+                    && (
+                        $target->channel === 'wordpress'
+                        || (
+                            $target->channel === 'wordpress_secondary'
+                            && ! $post->targets()->where('channel', 'wordpress')->where('status', '!=', 'detached')->exists()
+                        )
+                    );
+
+                if ($shouldResolveWpPlaceholder) {
                     QrCode::resolvePostQrPlaceholders($post, [
                         '{wordpress_url}' => $freshExternalUrl,
                         '{{wordpress_url}}' => $freshExternalUrl,

@@ -99,7 +99,7 @@ class QueueTriggerService
 
         // Web-based non-blocking cURL fallback when shell execution is disabled in php.ini
         if (function_exists('curl_init') && ($appUrl = Config::get('app.url'))) {
-            $workerUrl = rtrim($appUrl, '/').'/queue/work-trigger';
+            $workerUrl = rtrim($appUrl, '/').'/queue/work-trigger?token='.urlencode(self::triggerToken());
             $ch = curl_init($workerUrl);
             curl_setopt($ch, CURLOPT_TIMEOUT_MS, 800);
             curl_setopt($ch, CURLOPT_NOSIGNAL, 1);
@@ -148,5 +148,15 @@ class QueueTriggerService
         $disabled = array_map('trim', $disabled);
 
         return ! in_array($name, $disabled, true);
+    }
+
+    public static function triggerToken(): string
+    {
+        $configured = (string) Config::get('queue.trigger_token', '');
+        if ($configured !== '') {
+            return $configured;
+        }
+
+        return hash_hmac('sha256', 'queue-work-trigger', (string) Config::get('app.key'));
     }
 }

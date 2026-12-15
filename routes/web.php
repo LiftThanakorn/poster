@@ -9,8 +9,12 @@ use App\Http\Controllers\ProfileController;
 use App\Http\Controllers\QrCodeController;
 use App\Http\Controllers\QrRedirectController;
 use App\Http\Controllers\TemplateController;
+use App\Services\QueueTriggerService;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/', function () {
@@ -18,9 +22,22 @@ Route::get('/', function () {
 });
 
 // Non-blocking Web Queue Worker trigger for environments where shell exec is disabled
-Route::get('/queue/work-trigger', function () {
+Route::get('/queue/work-trigger', function (Request $request) {
+    $expected = QueueTriggerService::triggerToken();
+    $provided = (string) ($request->query('token') ?? $request->header('X-Queue-Trigger-Token', ''));
+
+    if ($expected === '' || ! hash_equals($expected, $provided)) {
+        abort(403, 'Forbidden');
+    }
+
+    $lock = Cache::lock('queue_work_trigger_running', 55);
+    if (! $lock->get()) {
+        return response()->json(['status' => 'already_running']);
+    }
+
     ignore_user_abort(true);
     @set_time_limit(60);
+
     try {
         $startTime = time();
         while (time() - $startTime < 45) {
@@ -36,9 +53,13 @@ Route::get('/queue/work-trigger', function () {
 
         return response()->json(['status' => 'completed']);
     } catch (Throwable $e) {
-        return response()->json(['error' => $e->getMessage()], 500);
+        Log::error('Queue work trigger failed', ['exception' => $e->getMessage()]);
+
+        return response()->json(['error' => 'Queue worker failed'], 500);
+    } finally {
+        $lock->release();
     }
-})->name('queue.work-trigger');
+})->middleware('throttle:10,1')->name('queue.work-trigger');
 
 Route::middleware(['auth', 'verified'])->group(function () {
     Route::get('/dashboard', [DashboardController::class, 'index'])->name('dashboard');

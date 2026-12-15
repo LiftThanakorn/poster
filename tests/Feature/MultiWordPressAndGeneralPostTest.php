@@ -5,9 +5,11 @@ namespace Tests\Feature;
 use App\Models\IntegrationSetting;
 use App\Models\Post;
 use App\Models\PublishTarget;
+use App\Models\QrCode;
 use App\Models\User;
 use App\Services\Publishers\PublishingService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
 
@@ -107,5 +109,100 @@ class MultiWordPressAndGeneralPostTest extends TestCase
         $this->assertSame('published', $target->status);
         $this->assertSame('888', $target->external_id);
         $this->assertSame('https://web2.example.com/news-888', $target->external_url);
+    }
+
+    public function test_wordpress_categories_uses_short_negative_cache_on_failure(): void
+    {
+        $user = User::factory()->create();
+
+        IntegrationSetting::query()->create([
+            'channel' => 'wordpress',
+            'settings' => ['url' => 'https://web1-down.example.com', 'username' => 'editor1'],
+            'encrypted_credentials' => ['password' => 'app-pass-1'],
+        ]);
+
+        Cache::forget('wordpress.categories');
+        Cache::forget('wordpress.categories.failed');
+
+        Http::fake([
+            'https://web1-down.example.com/wp-json/wp/v2/categories*' => Http::response([], 500),
+        ]);
+
+        $this->actingAs($user)->get(route('posts.create'))->assertOk();
+        $this->actingAs($user)->get(route('posts.create'))->assertOk();
+
+        Http::assertSentCount(1);
+    }
+
+    public function test_wordpress_secondary_does_not_overwrite_wordpress_url_qr_placeholder_when_web1_target_exists(): void
+    {
+        $user = User::factory()->create();
+
+        IntegrationSetting::query()->create([
+            'channel' => 'wordpress',
+            'settings' => ['url' => 'https://web1.example.com', 'username' => 'editor1'],
+            'encrypted_credentials' => ['password' => 'app-pass-1'],
+        ]);
+
+        IntegrationSetting::query()->create([
+            'channel' => 'wordpress_secondary',
+            'settings' => ['url' => 'https://web2.example.com', 'username' => 'editor2'],
+            'encrypted_credentials' => ['password' => 'app-pass-2'],
+        ]);
+
+        Http::fake([
+            'https://web1.example.com/wp-json/wp/v2/posts' => Http::response([
+                'id' => 111,
+                'link' => 'https://web1.example.com/news-111',
+            ], 201),
+            'https://web2.example.com/wp-json/wp/v2/posts' => Http::response([
+                'id' => 222,
+                'link' => 'https://web2.example.com/news-222',
+            ], 201),
+        ]);
+
+        $qr = QrCode::query()->create([
+            'user_id' => $user->id,
+            'code' => 'TESTWP01',
+            'title' => 'QR Test',
+            'target_url' => '{wordpress_url}',
+            'is_active' => true,
+        ]);
+
+        $post = Post::query()->create([
+            'title' => 'ทดสอบลำดับ QR Placeholder Web 1',
+            'post_type' => 'general',
+            'slug' => 'test-qr-priority',
+            'wp_content' => '<p>เนื้อหา</p>',
+            'image_editor_data' => [
+                'elements' => [
+                    ['type' => 'qr', 'qrCodeId' => $qr->id],
+                ],
+            ],
+            'status' => 'publishing',
+            'author_id' => $user->id,
+        ]);
+
+        $web1Target = PublishTarget::query()->create([
+            'post_id' => $post->id,
+            'channel' => 'wordpress',
+            'status' => 'pending',
+        ]);
+
+        $web2Target = PublishTarget::query()->create([
+            'post_id' => $post->id,
+            'channel' => 'wordpress_secondary',
+            'status' => 'pending',
+        ]);
+
+        $service = app(PublishingService::class);
+        $service->publishTarget($post, $web2Target);
+
+        // Web 2 alone should not overwrite {wordpress_url} while Web 1 target exists
+        $this->assertSame('{wordpress_url}', $qr->fresh()->target_url);
+
+        $service->publishTarget($post, $web1Target);
+
+        $this->assertSame('https://web1.example.com/news-111', $qr->fresh()->target_url);
     }
 }

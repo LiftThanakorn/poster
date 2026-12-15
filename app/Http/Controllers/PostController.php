@@ -1112,10 +1112,15 @@ class PostController extends Controller
         }
 
         $cacheKey = $channel === 'wordpress_secondary' ? 'wordpress_secondary.categories' : 'wordpress.categories';
+        $failedCacheKey = "{$cacheKey}.failed";
         $cached = Cache::get($cacheKey);
 
         if (is_array($cached) && $cached !== []) {
             return $cached;
+        }
+
+        if (Cache::has($failedCacheKey)) {
+            return [];
         }
 
         try {
@@ -1126,13 +1131,18 @@ class PostController extends Controller
             $categories = $response->successful() ? $response->json() : [];
 
             if (is_array($categories) && $categories !== []) {
+                Cache::forget($failedCacheKey);
                 Cache::put($cacheKey, $categories, now()->addHour());
 
                 return $categories;
             }
 
+            Cache::put($failedCacheKey, true, now()->addSeconds(60));
+
             return [];
         } catch (\Throwable) {
+            Cache::put($failedCacheKey, true, now()->addSeconds(60));
+
             return [];
         }
     }

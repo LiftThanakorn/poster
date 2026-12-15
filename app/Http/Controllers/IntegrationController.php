@@ -185,8 +185,10 @@ class IntegrationController extends Controller
         Cache::forget("integrations.{$channel}.health_check");
         if ($channel === 'wordpress') {
             Cache::forget('wordpress.categories');
+            Cache::forget('wordpress.categories.failed');
         } elseif ($channel === 'wordpress_secondary') {
             Cache::forget('wordpress_secondary.categories');
+            Cache::forget('wordpress_secondary.categories.failed');
         }
 
         if ($channel === 'google_drive') {
@@ -284,12 +286,16 @@ class IntegrationController extends Controller
     private function forgetIntegrationCaches(): void
     {
         Cache::forget('integrations.wordpress.health');
+        Cache::forget('integrations.wordpress.health_check');
         Cache::forget('integrations.wordpress_secondary.health');
         Cache::forget('integrations.wordpress_secondary.health_check');
         Cache::forget('integrations.facebook.health');
+        Cache::forget('integrations.facebook.health_check');
         Cache::forget('integrations.google_drive.health');
         Cache::forget('integrations.google_drive.health_check');
         Cache::forget('wordpress.categories');
+        Cache::forget('wordpress.categories.failed');
         Cache::forget('wordpress_secondary.categories');
+        Cache::forget('wordpress_secondary.categories.failed');
     }
 }

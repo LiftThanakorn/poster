@@ -17,6 +17,8 @@ return [
 
     'auto_trigger' => env('QUEUE_AUTO_TRIGGER', true),
 
+    'trigger_token' => env('QUEUE_TRIGGER_TOKEN', ''),
+
     /*
     |--------------------------------------------------------------------------
     | Queue Connections
